@@ -4,6 +4,7 @@ import logging
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from .. import wasabi_backup
@@ -43,7 +44,14 @@ from ..auth import get_current_admin, verify_password
 from ..database import get_db
 from ..jinja_env import templates
 from ..models import AdminUser, Surgeon
-from ..surgeon_visibility import visible_surgeons
+from ..person_accounts import (
+    ACCESS_NONE,
+    access_by_person,
+    normalize_access,
+    save_person_access,
+    sync_person_contact,
+)
+from ..surgeon_visibility import OFFICE_STAFF_TYPE, visible_surgeons
 from . import admin
 from .admin import _next_physician_sort_order, _sort_surgeons_physicians_first
 
@@ -88,11 +96,24 @@ def people_page(
     db: Session = Depends(get_db),
     current_admin=Depends(get_current_admin),
 ):
-    surgeons = _sort_surgeons_physicians_first(visible_surgeons(db.query(Surgeon).order_by(Surgeon.last_name).all()))
+    # One account per person: every person is listed once, with their portal
+    # access shown on the same row. Office staff and hidden logins are included
+    # here (they are only kept off clinical rosters).
+    people = _sort_surgeons_physicians_first(db.query(Surgeon).order_by(Surgeon.last_name).all())
+    access_rows = access_by_person(db)
     admin_users = db.query(AdminUser).order_by(AdminUser.username).all()
+    unlinked_admins = [row for row in admin_users if row.surgeon_id is None]
     return templates.TemplateResponse(
         "admin/settings_people.html",
-        _settings_base(request, current_admin, db, surgeons=surgeons, admin_users=admin_users),
+        _settings_base(
+            request,
+            current_admin,
+            db,
+            surgeons=people,
+            access_rows=access_rows,
+            admin_users=admin_users,
+            unlinked_admins=unlinked_admins,
+        ),
     )
 
 
@@ -338,6 +359,14 @@ def remove_logo(
     return RedirectResponse("/admin/settings/practice?msg=saved", status_code=303)
 
 
+_POSITION_STAFF_TYPE = {"surgeon": "physician", "pa": "staff", "office": OFFICE_STAFF_TYPE}
+
+
+def _people_redirect(staff_type: str, msg: str) -> RedirectResponse:
+    filt = {"physician": "surgeons", "staff": "pas", OFFICE_STAFF_TYPE: "office"}.get(staff_type, "all")
+    return RedirectResponse(f"/admin/settings/people?filter={filt}&msg={msg}", status_code=303)
+
+
 @router.post("/settings/people/add")
 def add_people_user(
     position: str = Form(...),
@@ -347,63 +376,119 @@ def add_people_user(
     phone: str = Form(""),
     suffix: str = Form(""),
     sort_order: int = Form(0),
-    access_level: str = Form("admin"),
+    access_level: str = Form("none"),
     notify_day_off_requests: str = Form(""),
     notify_schedule_changes: str = Form(""),
     sms_fallback_enabled: str = Form(""),
-    can_call_builder: str = Form(""),
     db: Session = Depends(get_db),
     current_admin=Depends(get_current_admin),
 ):
-    """Unified Add user — position inside the form; OTP via email and/or phone."""
-    pos = (position or "").strip().lower()
-    email_clean = (email or "").strip()
+    """Add one person. Portal access is a setting on the person, not a second account."""
+    staff_type = _POSITION_STAFF_TYPE.get((position or "").strip().lower())
+    if not staff_type:
+        return RedirectResponse("/admin/settings/people?msg=invalid_position", status_code=303)
+    email_clean = (email or "").strip().lower()
     phone_clean = (phone or "").strip()
+    if not email_clean and not phone_clean:
+        return RedirectResponse("/admin/settings/people?msg=otp_contact_required", status_code=303)
+    access = normalize_access(access_level)
+    if access != ACCESS_NONE and not email_clean:
+        return RedirectResponse("/admin/settings/people?msg=user_invalid", status_code=303)
+    if email_clean and db.query(Surgeon).filter(func.lower(Surgeon.email) == email_clean).first():
+        return RedirectResponse("/admin/settings/people?msg=email_taken", status_code=303)
 
-    if pos in {"surgeon", "pa"}:
-        if not email_clean and not phone_clean:
-            return RedirectResponse("/admin/settings/people?msg=otp_contact_required", status_code=303)
-        staff_type = "staff" if pos == "pa" else "physician"
-        fields = surgeon_fields(
-            first_name,
-            last_name,
-            suffix,
-            staff_type,
-            email_clean,
-            phone_clean,
-            sort_order,
-            lambda: _next_physician_sort_order(db),
-            False,  # phone Call Builder toggled on Call Builder roster
-        )
-        add_surgeon_service(db, fields)
-        filt = "pas" if staff_type == "staff" else "surgeons"
-        return RedirectResponse(f"/admin/settings/people?filter={filt}&msg=added", status_code=303)
+    fields = surgeon_fields(
+        first_name,
+        last_name,
+        suffix if staff_type != OFFICE_STAFF_TYPE else "",
+        staff_type,
+        email_clean,
+        phone_clean,
+        sort_order if staff_type == "physician" else 0,
+        lambda: _next_physician_sort_order(db),
+        False,  # phone Call Builder toggled on Call Builder roster
+    )
+    person = Surgeon(**fields)
+    db.add(person)
+    db.flush()
+    msg = save_person_access(
+        db,
+        person,
+        access,
+        notify_day_off_requests=notify_day_off_requests == "1",
+        notify_schedule_changes=notify_schedule_changes == "1",
+        sms_fallback_enabled=sms_fallback_enabled == "1",
+    )
+    if msg:
+        db.rollback()
+        return RedirectResponse(f"/admin/settings/people?msg={msg}", status_code=303)
+    db.commit()
+    return _people_redirect(staff_type, "added")
 
-    if pos in {"scheduler", "staff"}:
-        if not email_clean:
-            return RedirectResponse("/admin/settings/people?msg=otp_contact_required", status_code=303)
-        if pos == "scheduler":
-            role = "scheduler"
-        else:
-            level = (access_level or "admin").strip().lower()
-            role = "superadmin" if level == "superadmin" else "admin"
-        msg = add_admin_user_service(
-            db,
-            "",  # username auto-derived; OTP uses email/phone
-            email_clean,
-            "",  # password auto-generated; not used for OTP sign-in
-            role,
-            first_name,
-            last_name,
-            phone_clean,
-            notify_day_off_requests == "1",
-            notify_schedule_changes == "1",
-            sms_fallback_enabled == "1",
-            False,  # phone Call Builder toggled on Call Builder roster
-        )
-        return _users_portal_redirect(role, msg)
 
-    return RedirectResponse("/admin/settings/people?msg=invalid_position", status_code=303)
+@router.post("/settings/people/edit")
+def edit_people_user(
+    user_id: int = Form(...),
+    position: str = Form(...),
+    first_name: str = Form(...),
+    last_name: str = Form(...),
+    email: str = Form(""),
+    phone: str = Form(""),
+    suffix: str = Form(""),
+    sort_order: int = Form(0),
+    access_level: str = Form("none"),
+    notify_day_off_requests: str = Form(""),
+    notify_schedule_changes: str = Form(""),
+    sms_fallback_enabled: str = Form(""),
+    db: Session = Depends(get_db),
+    current_admin=Depends(get_current_admin),
+):
+    """Edit one person: position, contact and portal access on the same record."""
+    person = db.get(Surgeon, user_id)
+    if not person:
+        return RedirectResponse("/admin/settings/people?msg=user_not_found", status_code=303)
+    staff_type = _POSITION_STAFF_TYPE.get((position or "").strip().lower())
+    if not staff_type:
+        return RedirectResponse("/admin/settings/people?msg=invalid_position", status_code=303)
+    email_clean = (email or "").strip().lower()
+    phone_clean = (phone or "").strip()
+    if not email_clean and not phone_clean:
+        return RedirectResponse("/admin/settings/people?msg=otp_contact_required", status_code=303)
+    access = normalize_access(access_level)
+    if access != ACCESS_NONE and not email_clean:
+        return RedirectResponse("/admin/settings/people?msg=user_invalid", status_code=303)
+    if email_clean and db.query(Surgeon).filter(
+        func.lower(Surgeon.email) == email_clean, Surgeon.id != person.id
+    ).first():
+        return RedirectResponse("/admin/settings/people?msg=email_taken", status_code=303)
+
+    fields = surgeon_fields(
+        first_name,
+        last_name,
+        suffix if staff_type != OFFICE_STAFF_TYPE else "",
+        staff_type,
+        email_clean,
+        phone_clean,
+        sort_order if staff_type == "physician" else 0,
+        lambda: _next_physician_sort_order(db),
+        bool(person.can_call_builder),  # preserve; toggled on Call Builder roster
+    )
+    fields.pop("color", None)
+    for key, value in fields.items():
+        setattr(person, key, value)
+    msg = save_person_access(
+        db,
+        person,
+        access,
+        notify_day_off_requests=notify_day_off_requests == "1",
+        notify_schedule_changes=notify_schedule_changes == "1",
+        sms_fallback_enabled=sms_fallback_enabled == "1",
+    ) or sync_person_contact(db, person)
+    if msg:
+        db.rollback()
+        return RedirectResponse(f"/admin/settings/people?msg={msg}", status_code=303)
+    db.commit()
+    return _people_redirect(staff_type, "updated")
 
 
 @router.post("/users/add")
@@ -501,157 +586,6 @@ def edit_admin_user(
         sms_fallback_enabled == "1",
     )
     return _users_portal_redirect(role, msg)
-
-
-@router.post("/settings/people/edit")
-def edit_people_user(
-    user_kind: str = Form(...),
-    user_id: int = Form(...),
-    position: str = Form(...),
-    first_name: str = Form(...),
-    last_name: str = Form(...),
-    email: str = Form(""),
-    phone: str = Form(""),
-    suffix: str = Form(""),
-    sort_order: int = Form(0),
-    access_level: str = Form("admin"),
-    notify_day_off_requests: str = Form(""),
-    notify_schedule_changes: str = Form(""),
-    sms_fallback_enabled: str = Form(""),
-    can_call_builder: str = Form(""),
-    db: Session = Depends(get_db),
-    current_admin=Depends(get_current_admin),
-):
-    """Unified Edit user — same shape as Add; OTP via email and/or phone."""
-    kind = (user_kind or "").strip().lower()
-    pos = (position or "").strip().lower()
-    email_clean = (email or "").strip()
-    phone_clean = (phone or "").strip()
-    clinical_target = pos in {"surgeon", "pa"}
-    portal_target = pos in {"scheduler", "staff"}
-
-    if kind not in {"clinical", "portal"} or not (clinical_target or portal_target):
-        return RedirectResponse("/admin/settings/people?msg=invalid_position", status_code=303)
-
-    if clinical_target and not email_clean and not phone_clean:
-        return RedirectResponse("/admin/settings/people?msg=otp_contact_required", status_code=303)
-    if portal_target and not email_clean:
-        return RedirectResponse("/admin/settings/people?msg=otp_contact_required", status_code=303)
-
-    def _portal_role() -> str:
-        if pos == "scheduler":
-            return "scheduler"
-        level = (access_level or "admin").strip().lower()
-        return "superadmin" if level == "superadmin" else "admin"
-
-    def _clinical_staff_type() -> str:
-        return "staff" if pos == "pa" else "physician"
-
-    notify_day = notify_day_off_requests == "1"
-    notify_sched = notify_schedule_changes == "1"
-    sms_fb = sms_fallback_enabled == "1"
-
-    # Same-table updates
-    if kind == "clinical" and clinical_target:
-        row = db.get(Surgeon, user_id)
-        if not row:
-            return RedirectResponse("/admin/settings/people?msg=user_not_found", status_code=303)
-        staff_type = _clinical_staff_type()
-        fields = surgeon_fields(
-            first_name,
-            last_name,
-            suffix,
-            staff_type,
-            email_clean,
-            phone_clean,
-            sort_order,
-            lambda: _next_physician_sort_order(db),
-            bool(row.can_call_builder),  # preserve; toggled on Call Builder roster
-        )
-        update_surgeon_service(db, user_id, fields)
-        filt = "pas" if staff_type == "staff" else "surgeons"
-        return RedirectResponse(f"/admin/settings/people?filter={filt}&msg=updated", status_code=303)
-
-    if kind == "portal" and portal_target:
-        row = db.get(AdminUser, user_id)
-        if not row:
-            return RedirectResponse("/admin/settings/people?msg=user_not_found", status_code=303)
-        role = _portal_role()
-        msg = edit_admin_user_service(
-            db,
-            user_id,
-            "",  # keep existing username
-            email_clean,
-            "",  # password unchanged; use Password action if needed
-            role,
-            first_name,
-            last_name,
-            phone_clean,
-            notify_day,
-            notify_sched,
-            sms_fb,
-            bool(row.can_call_builder),  # preserve; portal access via role / seed
-        )
-        return _users_portal_redirect(role, msg if msg != "user_edited" else "updated")
-
-    # Cross-type: deactivate old row, create new in the other table (preserves FKs).
-    if kind == "clinical" and portal_target:
-        row = db.get(Surgeon, user_id)
-        if not row:
-            return RedirectResponse("/admin/settings/people?msg=user_not_found", status_code=303)
-        role = _portal_role()
-        msg = add_admin_user_service(
-            db,
-            "",
-            email_clean,
-            "",
-            role,
-            first_name,
-            last_name,
-            phone_clean,
-            notify_day,
-            notify_sched,
-            sms_fb,
-            call_builder,
-        )
-        if msg != "user_added":
-            return _users_portal_redirect(role, msg)
-        if row.is_active:
-            row.is_active = False
-            db.commit()
-        return _users_portal_redirect(role, "position_cross_type")
-
-    if kind == "portal" and clinical_target:
-        row = db.get(AdminUser, user_id)
-        if not row:
-            return RedirectResponse("/admin/settings/people?msg=user_not_found", status_code=303)
-        if row.is_active:
-            active_count = db.query(AdminUser).filter(AdminUser.is_active == True).count()  # noqa: E712
-            if active_count <= 1:
-                return RedirectResponse("/admin/settings/people?msg=last_admin", status_code=303)
-        staff_type = _clinical_staff_type()
-        fields = surgeon_fields(
-            first_name,
-            last_name,
-            suffix,
-            staff_type,
-            email_clean,
-            phone_clean,
-            sort_order,
-            lambda: _next_physician_sort_order(db),
-            call_builder,
-        )
-        add_surgeon_service(db, fields)
-        if row.is_active:
-            row.is_active = False
-            db.commit()
-        filt = "pas" if staff_type == "staff" else "surgeons"
-        return RedirectResponse(
-            f"/admin/settings/people?filter={filt}&msg=position_cross_type",
-            status_code=303,
-        )
-
-    return RedirectResponse("/admin/settings/people?msg=invalid_position", status_code=303)
 
 
 @router.post("/users/{user_id}/delete")

@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy import func as sql_func
 from sqlalchemy.orm import Session
 
+from ..person_accounts import link_login_identities
 from ..auth import create_surgeon_session_token
 from ..database import get_db
 from ..device_names import readable_device_name
@@ -128,6 +129,10 @@ def _resolve_native_login_identity(db: Session, identifier: str) -> tuple[Surgeo
     admin = _find_active_admin_by_identifier(db, identifier)
     if not admin:
         return None, None
+    # One account per person: a portal user signs in as their own person record.
+    own, _ = link_login_identities(db, None, admin)
+    if own:
+        return own, None
     return _find_admin_preview_surgeon(db), admin
 
 

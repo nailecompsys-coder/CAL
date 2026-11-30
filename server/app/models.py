@@ -23,6 +23,11 @@ class AdminUser(Base):
     can_call_builder = Column(Boolean, default=False, server_default="false", nullable=False)
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, server_default=func.now())
+    # Don (Nov 30): one account per person. Portal access belongs to a person
+    # record; this row only holds the access level, alerts and portal password.
+    surgeon_id = Column(Integer, ForeignKey("surgeons.id"), unique=True, nullable=True)
+
+    person = relationship("Surgeon", foreign_keys=[surgeon_id])
 
     @property
     def full_name(self) -> str:

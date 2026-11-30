@@ -15,12 +15,13 @@ from sqlalchemy.orm import Session
 
 from ..auth import create_native_scheduler_token, create_surgeon_session_token
 from ..admin_identity import PORTAL_ROLES, find_active_portal_user
+from ..person_accounts import link_login_identities
 from ..database import get_db
 from ..device_names import readable_device_name
 from ..email_service import send_email
 from ..models import AdminOtpChallenge, AdminUser, MagicLink, Surgeon, SurgeonDevice
 from ..sms_service import generate_sms_otp
-from ..surgeon_visibility import surgeon_is_hidden
+from ..surgeon_visibility import surgeon_is_hidden, OFFICE_STAFF_TYPE
 from ..surgeon_visibility import surgeon_is_visible
 
 router = APIRouter(prefix="/api/native")
@@ -107,7 +108,8 @@ def _find_scheduler_admin(db: Session, identifier: str) -> AdminUser | None:
 
 
 def _resolve_identities(db: Session, identifier: str) -> tuple[Surgeon | None, AdminUser | None]:
-    return _find_active_surgeon(db, identifier), _find_scheduler_admin(db, identifier)
+    # One account per person: either half of a sign-in reaches the other.
+    return link_login_identities(db, _find_active_surgeon(db, identifier), _find_scheduler_admin(db, identifier))
 
 
 def _invalidate_surgeon_otps(db: Session, surgeon_id: int) -> None:
@@ -321,6 +323,9 @@ def native_otp_verify(body: NativeOtpVerifyBody, request: Request, db: Session =
             or (getattr(surgeon, "staff_type", None) or "physician") != "physician"
         )
     )
+    # Office staff have no clinical calendar of their own: Scheduler first.
+    if admin and surgeon and (getattr(surgeon, "staff_type", None) or "") == OFFICE_STAFF_TYPE:
+        manager_dual = True
     if "scheduler" in roles and scheduler_token and manager_dual:
         primary_role = "scheduler"
         primary_token = scheduler_token

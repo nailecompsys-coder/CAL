@@ -153,7 +153,7 @@ CAL/
 
 | Model | Table | Purpose |
 |-------|--------|---------|
-| AdminUser | admin_users | Portal login (username, email, password_hash). role: admin \| scheduler \| superadmin. Users → Admins (admin/superadmin) or Schedulers (scheduler). |
+| AdminUser | admin_users | Portal access for one person (`surgeon_id` → surgeons, unique). Holds role (admin \| scheduler \| superadmin), alert switches and the portal password. One account per person (Nov 30): set in Users → Edit → Portal access, never a second account. Office staff are surgeons rows with `staff_type = office` (no clinical schedule, never on rosters). |
 | SiteSettings | site_settings | id=1: practice_name, logo_filename. |
 | SchedulingRuleConfig | scheduling_rule_config | rule_id (unique), enabled, config (JSON text). Used by rules engine. |
 | Location | locations | name, address, city, location_type (clinic \| hospital), color. |

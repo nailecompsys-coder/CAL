@@ -39,10 +39,11 @@ class SettingsPeopleEditAttrTest(unittest.TestCase):
         self.assertIn("{% block title %}Users{% endblock %}", self.src)
 
     def test_unified_edit_uses_data_attributes_not_tojson_onclick(self):
+        # One account per person (Don, Nov 30): one Edit per person, no clinical/portal kinds.
         self.assertIn('class="edit-user', self.src)
-        self.assertIn('data-kind="clinical"', self.src)
-        self.assertIn('data-kind="portal"', self.src)
+        self.assertNotIn('data-kind=', self.src)
         self.assertIn('data-first-name="{{ s.first_name|e }}"', self.src)
+        self.assertIn('data-access-level="{{ access }}"', self.src)
         self.assertIn("querySelectorAll('.edit-user')", self.src)
         self.assertIsNone(
             re.search(r"onclick=['\"].*openEdit", self.src),
@@ -67,15 +68,17 @@ class SettingsPeopleEditAttrTest(unittest.TestCase):
         self.assertIn('action="/admin/settings/people/edit"', self.src)
         self.assertIn('id="edit-user-modal"', self.src)
         self.assertIn(">Edit user<", self.src)
-        self.assertIn('name="user_kind"', self.src)
+        self.assertNotIn('name="user_kind"', self.src)
         self.assertIn('name="user_id"', self.src)
         self.assertIn('name="position"', self.src)
         edit_block = self.src.split('id="edit-user-modal"', 1)[1].split("password-modal", 1)[0]
         self.assertIn('option value="surgeon"', edit_block)
         self.assertIn('option value="pa"', edit_block)
+        # Position is the job; portal access is a separate setting on the same person.
+        self.assertIn('option value="office"', edit_block)
+        self.assertIn('name="access_level"', edit_block)
         self.assertIn('option value="scheduler"', edit_block)
-        self.assertIn('option value="staff"', edit_block)
-        self.assertIn(">Admin</option>", edit_block)
+        self.assertIn('option value="none"', edit_block)
         self.assertIn(">PA</option>", edit_block)
         self.assertNotIn('name="username"', edit_block)
         self.assertNotIn('name="password"', edit_block)
@@ -99,9 +102,9 @@ class SettingsPeopleEditAttrTest(unittest.TestCase):
         self.assertIn('name="position"', self.src)
         self.assertIn('option value="surgeon"', self.src)
         self.assertIn('option value="pa"', self.src)
+        self.assertIn('option value="office"', self.src)
         self.assertIn('option value="scheduler"', self.src)
-        self.assertIn('option value="staff"', self.src)
-        self.assertIn(">Admin</option>", self.src)
+        self.assertIn('option value="none"', self.src)
         self.assertIn(">PA</option>", self.src)
         self.assertNotIn(">Staff</option>", self.src)
         self.assertIn('action="/admin/settings/people/add"', self.src)

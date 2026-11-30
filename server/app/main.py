@@ -44,6 +44,7 @@ from .routers import (
 from . import migrate_call_groups
 from . import migrate_call_builder
 from . import migrate_push_sound
+from . import migrate_person_accounts
 from . import migrate_time_off_groups
 from . import migrate_grok_bot_rules
 
@@ -72,6 +73,8 @@ async def lifespan(app: FastAPI):
     )
     with _database_startup_lock():
         Base.metadata.create_all(bind=engine)
+        # admin_users.surgeon_id before anything reads admin_users through the ORM.
+        migrate_person_accounts.run_migration()
         # First: adds surgeons.time_off_exempt before any later step reads surgeons.
         migrate_time_off_groups.run_migration()
         migrate_clinic_schedule_off.run_migration()

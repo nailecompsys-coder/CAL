@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
+from ..person_accounts import ACCESS_NONE, save_person_access, sync_person_contact, unlink_before_delete
 from ..admin_surgeon_service import (
     add_surgeon as add_surgeon_service,
     delete_surgeon as delete_surgeon_service,
@@ -23,6 +24,8 @@ router = APIRouter(prefix="/admin")
 
 def _users_filter_for_clinical(staff_type: str | None) -> str:
     """Map surgeons.staff_type → Users section filter (physician→surgeons, staff→pas)."""
+    if (staff_type or "") == "office":
+        return "office"
     return "pas" if (staff_type or "physician") != "physician" else "surgeons"
 
 
@@ -89,6 +92,9 @@ def edit_surgeon(
         lambda: _next_physician_sort_order(db),
     )
     update_surgeon_service(db, surgeon_id, fields)
+    person = db.get(Surgeon, surgeon_id)
+    if person and not sync_person_contact(db, person):
+        db.commit()
     return _users_redirect(staff_type, "updated")
 
 
@@ -96,6 +102,11 @@ def edit_surgeon(
 def delete_surgeon(surgeon_id: int, db: Session = Depends(get_db), admin=Depends(get_current_admin)):
     row = db.get(Surgeon, surgeon_id)
     staff_type = row.staff_type if row else "physician"
+    if row:
+        blocked = unlink_before_delete(db, surgeon_id)
+        if blocked:
+            db.rollback()
+            return _users_redirect(staff_type, blocked)
     if not delete_surgeon_service(db, surgeon_id):
         return _users_redirect(staff_type, "not_found")
     return _users_redirect(staff_type, "deleted")
@@ -105,6 +116,15 @@ def delete_surgeon(surgeon_id: int, db: Session = Depends(get_db), admin=Depends
 def toggle_surgeon(surgeon_id: int, db: Session = Depends(get_db), admin=Depends(get_current_admin)):
     row = db.get(Surgeon, surgeon_id)
     staff_type = row.staff_type if row else "physician"
+    if row and row.is_active:
+        # One account: switching a person off also switches off their portal access.
+        row.is_active = False
+        blocked = save_person_access(db, row, ACCESS_NONE)
+        if blocked:
+            db.rollback()
+            return _users_redirect(staff_type, blocked)
+        db.commit()
+        return _users_redirect(staff_type)
     toggle_surgeon_service(db, surgeon_id)
     return _users_redirect(staff_type)
 

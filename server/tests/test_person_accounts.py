@@ -167,6 +167,17 @@ class PersonAccountsTest(unittest.TestCase):
         self.assertEqual(verified["role"], "scheduler")
         self.assertEqual(set(verified["roles"]), {"surgeon", "scheduler"})
 
+    def test_app_people_list_leaves_out_office_staff_with_clashing_initials(self):
+        # Dec 1: office record "AS" (Angelina) clashed with Dr. "AS" and crashed the iPhone Time Off screen.
+        from app.native_home_items import surgeons as native_people
+
+        self.db.add(Surgeon(first_name="Alexander", last_name="Schroeder", staff_type="physician", email="as@example.com", is_active=True))
+        self.db.add(Surgeon(first_name="Angelina", last_name="Sanders", staff_type="office", email="angie@example.com", is_active=True))
+        self.db.commit()
+        initials = [p["initials"] for p in native_people(self.db)]
+        self.assertEqual(initials.count("AS"), 1)
+        self.assertEqual(len(initials), len(set(initials)))
+
 
 class PeoplePageTemplateTest(unittest.TestCase):
     def _render(self, filter_="all"):

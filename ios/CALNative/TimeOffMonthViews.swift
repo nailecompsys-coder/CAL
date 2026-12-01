@@ -105,8 +105,12 @@ struct TimeOffGanttModel {
       }
     }
 
-    let surgeonByInitials = Dictionary(uniqueKeysWithValues: surgeons.map { ($0.initials, $0) })
-    var orderedInitials: [String] = surgeons.map(\.initials)
+    // Two people can share initials; keep the first (physicians sort first) instead of crashing.
+    let surgeonByInitials = Dictionary(surgeons.map { ($0.initials, $0) }, uniquingKeysWith: { first, _ in first })
+    var orderedInitials: [String] = []
+    for initials in surgeons.map(\.initials) where !orderedInitials.contains(initials) {
+      orderedInitials.append(initials)
+    }
     for key in statusBySurgeon.keys.sorted() where !orderedInitials.contains(key) {
       orderedInitials.append(key)
     }

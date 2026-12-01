@@ -14,6 +14,7 @@ from .models import (
     Surgeon,
     SurgeonDayItem,
 )
+from .surgeon_visibility import surgeon_is_visible
 from .native_home_serializers import (
     aprima_surgery_item_payload,
     availability_payload,
@@ -158,4 +159,7 @@ def surgeons(db: Session) -> list[dict]:
             Surgeon.first_name,
             Surgeon.id,
         ).all()
+        # Office staff and practice managers have accounts but no clinical
+        # schedule; the app keys people by initials, so they must not appear.
+        if surgeon_is_visible(row)
     ]

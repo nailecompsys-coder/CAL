@@ -382,7 +382,7 @@
 
 <div class="cb-body">
   <aside class="min-h-0 flex flex-col gap-1 overflow-hidden">
-    <p class="text-[10px] text-slate-400 leading-snug flex-shrink-0 px-0.5">YTD calls/wknd · {{ month_short }} calls/wknd · holidays/last</p>
+    <p class="text-[10px] text-slate-400 leading-snug flex-shrink-0 px-0.5">YTD calls/wknd · {{ month_short }} calls/wknd · holidays/last · off YTD/{{ month_short }}</p>
     <div class="cb-roster space-y-0.5 pr-0.5">
       {% for h in history %}
       <div class="roster-tile rounded-md border border-slate-200 bg-white px-1.5 py-0.5 cursor-grab select-none hover:border-blue-300"
@@ -396,6 +396,7 @@
            data-month="{{ h.monthCallCount }}"
            data-month-wknd="{{ h.monthWeekendCount }}"
            data-hol-count="{{ h.holidayCount }}"
+           data-off-line="{{ h.daysOffLine|default('0/0') }}"
            data-last-hol="{{ h.lastHoliday or '—' }}"
            data-holidays="{{ h.holidayNames|join(', ') if h.holidayNames else 'none' }}"
            data-holiday-grid='{{ h.holidayGrid|default([])|tojson }}'
@@ -425,6 +426,8 @@
           <span class="font-extrabold text-slate-900">{{ h.monthCallCount }}/{{ h.monthWeekendCount }}</span>
           <span> · </span>
           <span>{{ h.holidayCount }}/{{ h.lastHolidayAbbrev }}</span>
+          <span> · </span>
+          <span title="Weekdays off: year to date / {{ month_short }}">{{ h.daysOffLine|default('0/0') }}</span>
         </p>
       </div>
       {% endfor %}
@@ -438,6 +441,7 @@
       </div>
       <p class="fly-stat flex-shrink-0"><span class="text-slate-500">YTD</span> <span id="fly-ytd" class="font-semibold tabular-nums"></span></p>
       <p class="fly-stat flex-shrink-0"><span class="text-slate-500">{{ month_short }}</span> <span id="fly-month" class="font-extrabold tabular-nums text-slate-900"></span></p>
+      <p class="fly-stat flex-shrink-0"><span class="text-slate-500">Off YTD/{{ month_short }}</span> <span id="fly-off" class="font-semibold tabular-nums"></span></p>
       <div class="fly-hol-scroll">
         <p class="fly-hol-label">Holidays</p>
         <table>
@@ -638,6 +642,7 @@ function showFlyover(el) {
     (el.dataset.ytd || '0') + '/' + (el.dataset.ytdWknd || '0');
   document.getElementById('fly-month').textContent =
     (el.dataset.month || '0') + '/' + (el.dataset.monthWknd || '0');
+  document.getElementById('fly-off').textContent = el.dataset.offLine || '0/0';
   let years = [2025, 2026, 2027];
   let grid = [];
   try { years = JSON.parse(el.dataset.holidayYears || '[2025,2026,2027]'); } catch (_) {}

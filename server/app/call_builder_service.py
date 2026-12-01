@@ -256,6 +256,40 @@ def attach_leave_to_history(history: list[dict], leave: dict[str, str]) -> list[
     return history
 
 
+def _days_text(value: float) -> str:
+    return str(int(value)) if value == int(value) else f"{value:g}"
+
+
+def attach_days_off_totals(db: Session, history: list[dict], *, year_start: date, month_start: date, month_end: date) -> list[dict]:
+    """Running days-off totals per doctor (Don, Dec 1): YTD through this month, and this month.
+
+    Approved time off only; No Call is not time off. Weekdays only; a half-day counts 0.5.
+    """
+    rows = (
+        db.query(DayOff)
+        .filter(DayOff.status == "approved", DayOff.start_date <= month_end, DayOff.end_date >= year_start)
+        .all()
+    )
+    days: dict[int, dict[date, float]] = defaultdict(dict)
+    for row in rows:
+        if _is_no_call(row.reason):
+            continue
+        weight = 1.0 if row.is_full_day is not False else 0.5
+        current, last = max(row.start_date, year_start), min(row.end_date, month_end)
+        while current <= last:
+            if current.weekday() < 5:
+                seen = days[row.surgeon_id]
+                seen[current] = max(seen.get(current, 0.0), weight)
+            current += timedelta(days=1)
+    for row in history:
+        mine = days.get(int(row["surgeonId"]), {})
+        ytd = sum(mine.values())
+        month = sum(v for d, v in mine.items() if d >= month_start)
+        row["daysOffYtd"], row["daysOffMonth"] = ytd, month
+        row["daysOffLine"] = f"{_days_text(ytd)}/{_days_text(month)}"
+    return history
+
+
 def holiday_flyover_years(*, anchor_year: int | None = None) -> list[int]:
     """Flyover columns: fixed planning years, plus the on-screen year when further out."""
     years = set(HOLIDAY_FLYOVER_YEARS)
@@ -443,6 +477,7 @@ def board_for_month(db: Session, year: int, month: int) -> dict:
     }
     leave = leave_flag_map(db, start, end)
     attach_leave_to_history(history, leave)
+    attach_days_off_totals(db, history, year_start=date(year, 1, 1), month_start=start, month_end=end)
     fly_years = holiday_flyover_years(anchor_year=year)
     attach_holiday_grids(
         history,
@@ -918,6 +953,7 @@ def page_data(db: Session, month_offset: int) -> dict:
     }
     leave = leave_flag_map(db, start, end)
     attach_leave_to_history(history, leave)
+    attach_days_off_totals(db, history, year_start=date(start.year, 1, 1), month_start=start, month_end=end)
     fly_years = holiday_flyover_years(anchor_year=start.year)
     attach_holiday_grids(
         history,

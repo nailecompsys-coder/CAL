@@ -14,6 +14,7 @@ from app.call_builder_service import (
     _history_statement,
     admin_can_manage_phone_access,
     attach_holiday_grids,
+    attach_days_off_totals,
     attach_leave_to_history,
     call_history,
     clear_draft,
@@ -415,6 +416,31 @@ class CallBuilderTest(unittest.TestCase):
             self.assertEqual(short.exception.status_code, 400)
         finally:
             db.close()
+
+    def test_days_off_running_totals_count_weekdays_and_skip_no_call(self):
+        # Don, Dec 1: running days-off totals per doctor on the builder tiles.
+        with self.Session() as db:
+            doc = Surgeon(first_name="Lucy", last_name="Woodley", email="lw@example.com", is_active=True)
+            db.add(doc)
+            db.flush()
+            db.add_all([
+                DayOff(surgeon_id=doc.id, start_date=date(2026, 3, 6), end_date=date(2026, 3, 9),
+                       status="approved", reason="Vacation"),          # Fri + Mon (weekend skipped) = 2
+                DayOff(surgeon_id=doc.id, start_date=date(2026, 12, 2), end_date=date(2026, 12, 2),
+                       status="approved", reason="Day Off", is_full_day=False),  # half day = 0.5
+                DayOff(surgeon_id=doc.id, start_date=date(2026, 12, 3), end_date=date(2026, 12, 3),
+                       status="approved", reason="No Call"),           # not time off
+                DayOff(surgeon_id=doc.id, start_date=date(2026, 12, 4), end_date=date(2026, 12, 4),
+                       status="pending", reason="Vacation"),           # not approved yet
+                DayOff(surgeon_id=doc.id, start_date=date(2027, 1, 4), end_date=date(2027, 1, 4),
+                       status="approved", reason="Vacation"),          # next year
+            ])
+            db.commit()
+            history = [{"surgeonId": doc.id}]
+            attach_days_off_totals(db, history, year_start=date(2026, 1, 1),
+                                   month_start=date(2026, 12, 1), month_end=date(2026, 12, 31))
+            self.assertEqual((history[0]["daysOffYtd"], history[0]["daysOffMonth"]), (2.5, 0.5))
+            self.assertEqual(history[0]["daysOffLine"], "2.5/0.5")
 
     def test_leave_labels_vacation_and_no_call(self):
         self.assertEqual(leave_label("Vacation"), "Vacation")

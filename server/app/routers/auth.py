@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, Form, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..auth import (
@@ -37,10 +38,13 @@ def admin_login(
     password: str = Form(...),
     db: Session = Depends(get_db),
 ):
+    # Phones capitalize the first letter and autofill can add spaces: match loosely.
+    ident = (username or "").strip().lower()
     admin = db.query(AdminUser).filter(
-        (AdminUser.username == username) | (AdminUser.email == username),
+        (func.lower(func.trim(AdminUser.username)) == ident)
+        | (func.lower(func.trim(func.coalesce(AdminUser.email, ""))) == ident),
         AdminUser.is_active == True,
-    ).first()
+    ).order_by(AdminUser.id).first()
 
     if not admin or not verify_password(password, admin.password_hash):
         settings = admin_router._get_settings(db)

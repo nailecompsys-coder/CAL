@@ -34,13 +34,13 @@
     <form method="post" action="/admin/login" class="space-y-4">
       <div>
         <label class="block text-xs font-semibold text-slate-500 mb-1 uppercase tracking-wide">Username or Email</label>
-        <input type="text" name="username" required autofocus
+        <input type="text" name="username" required autofocus autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username"
           class="w-full px-3 py-2.5 rounded-lg border border-slate-200 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent"
           placeholder="Username or email" />
       </div>
       <div>
         <label class="block text-xs font-semibold text-slate-500 mb-1 uppercase tracking-wide">Password</label>
-        <input type="password" name="password" required
+        <input type="password" name="password" required autocomplete="current-password"
           class="w-full px-3 py-2.5 rounded-lg border border-slate-200 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent" />
       </div>
       <button type="submit"

@@ -178,6 +178,20 @@ class PersonAccountsTest(unittest.TestCase):
         self.assertEqual(initials.count("AS"), 1)
         self.assertEqual(len(initials), len(set(initials)))
 
+    def test_web_login_ignores_capitals_and_spaces(self):
+        from app.auth import pwd_context
+        from app.routers.auth import admin_login
+
+        don = Surgeon(first_name="Don", last_name="Naile", staff_type="physician", email="don@example.com", is_active=True)
+        self.db.add(don)
+        self.db.flush()
+        self.db.add(AdminUser(username="dnaile", email="Don@Example.com", password_hash=pwd_context.hash("pw-test"),
+                              role="superadmin", is_active=True, surgeon_id=don.id))
+        self.db.commit()
+        for typed in ("Dnaile", " dnaile ", "don@example.com"):
+            resp = admin_login(_request(), None, username=typed, password="pw-test", db=self.db)
+            self.assertEqual(resp.status_code, 303, typed)
+
 
 class PeoplePageTemplateTest(unittest.TestCase):
     def _render(self, filter_="all"):

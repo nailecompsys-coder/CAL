@@ -277,6 +277,26 @@ class TimeOffCapacityTest(unittest.TestCase):
         # Inside the rules: nothing for Shannon to approve.
         self.assertEqual(self.db.query(AdminNotification).filter_by(kind="day_off_request").count(), 0)
 
+    def test_web_request_auto_approves_like_the_app_and_red_waits(self):
+        # Don, Dec 1: WG red on the 4th, LM red on the 3rd; CJ/JF never count; under the number = approved.
+        from app.surgeon_request_off_service import submit_request_off
+
+        self.wg.yellow_at_off, self.wg.red_at_off = 3, 4
+        self.db.commit()
+        for doc in self.docs[1:3]:
+            self._off(doc)
+        with patch("app.admin_dayoff_service.send_push_to_surgeon"), \
+             patch("app.admin_dayoff_service.send_time_off_decision_email", create=True), \
+             patch("app.push.send_sms"):
+            third = submit_request_off(self.db, self.docs[3], DAY.isoformat(), DAY.isoformat(), "Vacation", "")
+            self.assertTrue(third["ok"])
+            self.assertIn("Approved", third["warn_param"])
+            fourth = submit_request_off(self.db, self.docs[4], DAY.isoformat(), DAY.isoformat(), "Vacation", "")
+        statuses = {r.surgeon_id: r.status for r in self.db.query(DayOff).all()}
+        self.assertEqual(statuses[self.docs[3].id], "approved")
+        self.assertEqual(statuses[self.docs[4].id], "pending")
+        self.assertIn("red", fourth["warn_param"].lower())
+
     def _book(self, doc, kind="surgical", n=1):
         from app.models import ScheduleCardActivity
         card = self.db.query(ScheduleCard).filter_by(surgeon_id=doc.id, date=DAY, session="am").one()

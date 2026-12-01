@@ -7,6 +7,7 @@ This tracked file records verified production facts and unfinished work. Update 
 - No unreleased admin-dismissal or fax-ingest change remains. CAL `b1308ea` and Desk `018c92c` are pushed and deployed as described below.
 - No unreleased backend change. TestFlight 2.0 (33) is uploaded; Apple processing and installed-device checks are pending.
 - December 1: production CAL runs `0626ed1`. The iPhone Time Off page crashed after the Nov 30 account merge: office record Angelina (AS) was sent in the app's people list next to Dr. Schroeder (AS). The server now sends only visible clinicians (`2819737`), and web admin login matches username/email case-insensitively (`0626ed1`). TestFlight **2.0 (33)** uploaded (delivery UUID `d36cf161-c17f-40c1-9225-6ff6c506ceba`) with a crash guard for shared initials; verified in the iOS Simulator against production in read-only support preview.
+- December 1 (later): time-off limits set on production per Don/Chris: Winter Garden yellow 3 / red 4 (4th out is red), Lake Mary yellow 2 / red 3 (3rd out is red); Whole practice stays off. CJ and JF are exempt and never counted. Doctors under the limit are auto-approved on the web request page too (previously only the iPhone app); red waits for Shannon; PAs and No Call still go to Shannon. Web change committed, not yet deployed.
 
 ## Production
 

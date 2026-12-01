@@ -192,6 +192,27 @@ def submit_request_off(db: Session, surgeon: Surgeon, start_date: str, end_date:
         conflict_msgs.append(advisory)
     if findings:
         conflict_msgs.append(surgeon_friendly_conflict_message(findings))
+    from .time_off_capacity import auto_approvable
+
+    if not capacity.is_red and auto_approvable(surgeon, reason, capacity):
+        # Same rule as the iPhone app (Don, Dec 1): a doctor under the group limits
+        # is approved on the spot; Shannon only gets an FYI if it touches call or cases.
+        from .admin_dayoff_service import approve_dayoff
+
+        approve_dayoff(db, dayoff.id, approved_by=None)
+        if findings:
+            notify_admins(
+                "Time off approved automatically",
+                f"{surgeon.full_name}: {start.strftime('%b %-d')} to {end.strftime('%b %-d')}. Check: "
+                + surgeon_friendly_conflict_message(findings),
+                db,
+                kind="day_off_auto_fyi",
+                payload={"dayOffId": dayoff.id, "surgeonId": surgeon.id, "startDate": start.isoformat(),
+                         "endDate": end.isoformat(), "href": f"/admin/daysoff?focus={dayoff.id}"},
+                require_dayoff_opt_in=True,
+            )
+        return {"ok": True, "warn_param": "&warn=" + urllib.parse.quote("Approved: within the time-off rules.")}
+
     notify_admins(
         "Pending Request" + (" (yellow)" if capacity.level == "yellow" else ""),
         f"{surgeon.full_name} requested {start.strftime('%b %-d')} to {end.strftime('%b %-d')}."

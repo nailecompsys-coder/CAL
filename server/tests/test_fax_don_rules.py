@@ -345,17 +345,17 @@ class ContinuationPageTest(DonRulesTest):
 
 
 class UnknownDoctorSectionTest(DonRulesTest):
-    """Dec 2, fax 484: an unknown doctor's section is held, not handed to the previous doctor."""
+    """Dec 2, fax 484: office staff never tie a doctor; an off-roster name is an OCR error."""
 
-    def test_unknown_name_on_several_pages_is_held_not_inherited(self):
+    def test_off_roster_name_on_several_pages_is_an_ocr_error_and_continues(self):
+        # Don, Dec 2: Epic only faxes our doctors; "Michael Paul Ransom, MD" was an OCR misread.
         rows = [self._row("A, One", page=35, at=time(8, 0))]
         for page in (36, 37, 38):
             rows.append(self._row(f"P, {page}", page=page, at=time(9, 0), initials="MR",
                                   surgeon="Michael Paul Ransom, MD"))
         staged = self._stage(rows)
-        self.assertEqual(staged["surgeonInheritedPages"], {})
-        self.assertEqual(staged["report"]["heldByReason"].get("unknown_surgeon"), 3)
-        self.assertEqual(staged["report"]["linesAdded"], 1)
+        self.assertEqual(staged["surgeonInheritedPages"], {"36": 35, "37": 36, "38": 37})
+        self.assertEqual(staged["report"]["heldByReason"], {})
 
     def test_office_staff_with_same_initials_do_not_block_the_doctor(self):
         # Angelina Sanders (office, "AS") must not tie Dr. Alexander Schroeder.

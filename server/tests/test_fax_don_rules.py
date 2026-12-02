@@ -344,6 +344,30 @@ class ContinuationPageTest(DonRulesTest):
         self.assertEqual(staged["report"]["heldByReason"].get("unknown_surgeon"), 1)
 
 
+class UnknownDoctorSectionTest(DonRulesTest):
+    """Dec 2, fax 484: an unknown doctor's section is held, not handed to the previous doctor."""
+
+    def test_unknown_name_on_several_pages_is_held_not_inherited(self):
+        rows = [self._row("A, One", page=35, at=time(8, 0))]
+        for page in (36, 37, 38):
+            rows.append(self._row(f"P, {page}", page=page, at=time(9, 0), initials="MR",
+                                  surgeon="Michael Paul Ransom, MD"))
+        staged = self._stage(rows)
+        self.assertEqual(staged["surgeonInheritedPages"], {})
+        self.assertEqual(staged["report"]["heldByReason"].get("unknown_surgeon"), 3)
+        self.assertEqual(staged["report"]["linesAdded"], 1)
+
+    def test_office_staff_with_same_initials_do_not_block_the_doctor(self):
+        # Angelina Sanders (office, "AS") must not tie Dr. Alexander Schroeder.
+        doc = self.db.get(Surgeon, self.surgeon.id)
+        self.db.add(Surgeon(first_name=doc.first_name[:1] + "ngie", last_name=doc.last_name[:1] + "anders",
+                            staff_type="office", email="office@example.com", is_active=True))
+        self.db.commit()
+        staged = self._stage([self._row("A, One", initials=doc.initials, surgeon=f"{doc.full_name}, MD")])
+        self.assertEqual(staged["report"]["linesAdded"], 1)
+        self.assertEqual(staged["report"]["heldByReason"], {})
+
+
 class ClinicRowIgnoresOrBlockTest(DonRulesTest):
     """Fax 348 NF 11/05: clinic card + an OR block the same morning must not hold clinic visits."""
 

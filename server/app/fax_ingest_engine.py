@@ -111,7 +111,9 @@ def inherit_continuation_surgeons(
     roster = [
         (int(sid), (_text(first)[:1] + _text(last)[:1]).upper(), _text(f"{first or ''} {last or ''}").lower())
         for sid, first, last in db.execute(text(
-            "SELECT id, first_name, last_name FROM surgeons WHERE is_active = :yes"), {"yes": True})
+            # Office staff are people, not surgeons: Angelina "AS" must not tie Dr. Schroeder (Dec 2).
+            "SELECT id, first_name, last_name FROM surgeons WHERE is_active = :yes"
+            " AND COALESCE(staff_type, 'physician') <> 'office'"), {"yes": True})
     ]
     pages: dict[int, dict] = {}
     for row in rows:
@@ -120,13 +122,24 @@ def inherit_continuation_surgeons(
             continue
         initials = "" if surgeon_is_patient_name(row, patient_keys) else row.surgeon_initials
         surgeon_id = _roster_surgeon_id(roster, initials, row.surgeon_name)
-        info = pages.setdefault(row.page, {"surgeons": {}, "unknown": 0, "rows": 0, "dates": []})
+        info = pages.setdefault(row.page, {"surgeons": {}, "unknown": 0, "others": set(), "rows": 0, "dates": []})
         info["rows"] += 1
         info["dates"].append(day)
         if surgeon_id is None:
             info["unknown"] += 1
+            other = _name_key(row.surgeon_name) if initials else ""
+            if other and other != "unknown":
+                info["others"].add(other)
         else:
             info["surgeons"][surgeon_id] = (row.surgeon_initials, row.surgeon_name)
+    # Dec 2 (fax 484): an unknown doctor name printed on 2+ pages is that doctor's own section
+    # heading ("Michael Paul Ransom, MD" on pages 36-40), not a one-page misread like fax 370's
+    # patient "Mancini". Those pages are held as unknown_surgeon, never handed to the previous doctor.
+    other_pages: dict[str, set[int]] = {}
+    for page, info in pages.items():
+        for other in info["others"]:
+            other_pages.setdefault(other, set()).add(page)
+    headed_by_other = {page for found in other_pages.values() if len(found) > 1 for page in found}
     # Don (Oct 30, fax 370 "Joseph Mancini" was a patient on Dr. Alex's pages): a
     # surgeon name that matches no roster surgeon is a patient name / bad OCR. The
     # row takes the page heading's surgeon (the page's single roster surgeon), else
@@ -139,7 +152,7 @@ def inherit_continuation_surgeons(
             continue
         if len(info["surgeons"]) == 1:
             inherited[page] = page
-        elif not info["surgeons"] and prev and len(prev["surgeons"]) == 1:
+        elif not info["surgeons"] and page not in headed_by_other and prev and len(prev["surgeons"]) == 1:
             info["surgeons"] = dict(prev["surgeons"])
             inherited[page] = page - 1
     if not inherited:

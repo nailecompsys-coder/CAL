@@ -12,6 +12,7 @@ WITH base AS (
     FROM base b
     LEFT JOIN surgeons s
       ON s.is_active = TRUE
+     AND COALESCE(s.staff_type, 'physician') <> 'office'
      AND upper(substr(COALESCE(s.first_name, ''), 1, 1) || substr(COALESCE(s.last_name, ''), 1, 1)) = b.wanted_initials
     GROUP BY b.id
 ), surgeon_matches AS (
@@ -20,6 +21,7 @@ WITH base AS (
     JOIN initial_counts ic ON ic.candidate_id = b.id
     LEFT JOIN surgeons s
       ON s.is_active = TRUE
+     AND COALESCE(s.staff_type, 'physician') <> 'office'
      AND upper(substr(COALESCE(s.first_name, ''), 1, 1) || substr(COALESCE(s.last_name, ''), 1, 1)) = b.wanted_initials
      AND (ic.initial_count = 1 OR lower(trim(COALESCE(s.first_name, '') || ' ' || COALESCE(s.last_name, ''))) = b.wanted_name)
     GROUP BY b.id

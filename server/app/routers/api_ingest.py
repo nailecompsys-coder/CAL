@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from ..database import get_db
+from ..fax_failure_alert import send_fax_failure_alert
 from ..fax_ingest_engine import ReviewedFaxRow, split_future_rows, stage_reviewed_rows
 from ..fax_pdf_intake import prepare_fax_pdf
 from ..fax_preview import preview_reviewed_rows
@@ -290,6 +291,23 @@ def restore_fax_snapshot_route(
         db.rollback()
         raise HTTPException(400, str(exc)) from exc
     return {"ok": True, "result": result}
+
+
+class FaxFailureAlertIn(BaseModel):
+    source_fax_id: int
+    reason: str = Field(default="the read failed", max_length=200)
+
+
+@router.post("/fax-alert")
+def fax_failure_alert_route(
+    body: FaxFailureAlertIn,
+    db: Session = Depends(get_db),
+    _: None = Depends(require_ingest_token),
+) -> dict[str, Any]:
+    """Desk could not read or send a schedule fax: alert Don now."""
+    sent = send_fax_failure_alert(db, source_fax_id=body.source_fax_id, reason=body.reason)
+    db.commit()
+    return {"ok": True, "sent": sent}
 
 
 @router.post("/surgical-cases")

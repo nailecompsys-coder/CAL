@@ -136,6 +136,24 @@ def _upsert_activity(
     return row
 
 
+def _preferred_session(start_time: time | None, preferred_session: str | None) -> str:
+    session = (preferred_session or "").lower()
+    if session in {"am", "pm"}:
+        return session
+    return "pm" if start_time and start_time >= time(12, 0) else "am"
+
+
+def _card_for_session(cards: list[ScheduleCard], session: str) -> ScheduleCard | None:
+    """Pick the same half-day card when present, otherwise the other half-day."""
+    if not cards:
+        return None
+    same = next((row for row in cards if row.session == session), None)
+    if same:
+        return same
+    other = "pm" if session == "am" else "am"
+    return next((row for row in cards if row.session == other), cards[0])
+
+
 def resolve_schedule_card(
     db: Session,
     *,
@@ -145,6 +163,13 @@ def resolve_schedule_card(
     start_time: time | None,
     preferred_session: str | None = None,
 ) -> ScheduleCard | None:
+    """Attach a source line to an existing AM/PM card. Never creates a card.
+
+    1. A card at the visit's own location (same half-day, then the other).
+    2. An NA card that day (same half-day, then the other) when no location card exists.
+    3. Last resort: the existing preferred-session card so the line stays visible
+       when the day has neither a matching location nor an NA half-day.
+    """
     if not surgeon_id or not day:
         return None
     cards = db.query(ScheduleCard).filter(
@@ -153,14 +178,17 @@ def resolve_schedule_card(
     ).all()
     if not cards:
         return None
-    location_matches = [row for row in cards if location_id and row.effective_location_id == location_id]
-    candidates = location_matches or cards
-    if len(candidates) == 1:
-        return candidates[0]
-    session = (preferred_session or "").lower()
-    if session not in {"am", "pm"}:
-        session = "pm" if start_time and start_time >= time(12, 0) else "am"
-    return next((row for row in candidates if row.session == session), None)
+    session = _preferred_session(start_time, preferred_session)
+    if location_id:
+        location_matches = [row for row in cards if row.effective_location_id == location_id]
+        picked = _card_for_session(location_matches, session)
+        if picked:
+            return picked
+    na_cards = [row for row in cards if (row.effective_state or "").lower() == "na"]
+    picked = _card_for_session(na_cards, session)
+    if picked:
+        return picked
+    return _card_for_session(cards, session)
 
 
 def normalize_aprima_payload(
@@ -207,7 +235,14 @@ def normalize_aprima_payload(
     cached.surgeon_id = surgeon.id if surgeon else None
     cached.location_id = location.id if location else None
     cached.schedule_card_id = card.id if card else None
-    cached.session = session if not is_meeting else None
+    # Line session follows the resolved card so an 11:30 visit on a PM NA card
+    # stores PM, matching schedule_card_activities.session.
+    if is_meeting:
+        cached.session = None
+    elif card:
+        cached.session = card.session
+    else:
+        cached.session = session
     cached.start_time = clock
     cached.end_time = _clock(payload.get("end"))
     cached.patient_name = (payload.get("patientName") or "").strip() or None
